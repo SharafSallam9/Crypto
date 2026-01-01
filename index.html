@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>نظام درع العملات الرقمية</title>
+<script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+body{background:#020617;color:#e5e7eb;font-family:tahoma;margin:0;padding:10px;}
+h3{margin-bottom:10px;}
+.tabs{display:flex;gap:10px;margin-bottom:10px;}
+.tab{padding:6px 12px;border:1px solid #334155;border-radius:5px;cursor:pointer;}
+.tab.active{background:#334155;}
+#content>div{display:none;}
+#content>div.active{display:block;}
+#chart{height:400px;}
+#info,#scanner{background:#020617;padding:10px;margin-top:10px;}
+.card{border:1px solid #334155;padding:8px;margin-bottom:6px;border-radius:5px;}
+.good{color:#22c55e;font-weight:bold;}
+.mid{color:#eab308;font-weight:bold;}
+.bad{color:#ef4444;font-weight:bold;}
+#scannerControls label{margin-right:15px;}
+#scannerControls select{background:#020617;color:#e5e7eb;padding:3px;border:1px solid #334155;}
+.progress-bar-container{width:100%;background:#334155;height:8px;border-radius:5px;margin-top:5px;}
+.progress-bar{height:100%;width:0%;background:#38bdf8;border-radius:5px;transition:width 0.2s;}
+</style>
+</head>
+<body>
+
+<h3>📐 نظام درع العملات الرقمية</h3>
+
+<div class="tabs">
+ <div class="tab active" data-target="page1">📈 تحليل عملة</div>
+ <div class="tab" data-target="page2">🔍 ماسح العملات</div>
+</div>
+
+<div id="content">
+ <div id="page1" class="active">
+  <div id="top">
+   <select id="symbol"></select>
+   <select id="interval">
+    <option value="1m">1m</option>
+    <option value="3m">3m</option>
+    <option value="5m">5m</option>
+    <option value="15m">15m</option>
+    <option value="30m">30m</option>
+    <option value="1h" selected>1h</option>
+    <option value="2h">2h</option>
+    <option value="4h">4h</option>
+    <option value="6h">6h</option>
+    <option value="8h">8h</option>
+    <option value="12h">12h</option>
+    <option value="1d">1d</option>
+    <option value="3d">3d</option>
+    <option value="1w">1w</option>
+    <option value="1M">1M</option>
+   </select>
+   <button id="analyzeBtn">تحليل</button>
+   <button id="sendToScannerBtn">عرض في الماسح</button>
+  </div>
+  <div id="chart"></div>
+  <div id="info">⏳ جاري التحميل…</div>
+ </div>
+
+ <div id="page2">
+  <div id="scannerControls">
+    <label>عدد الرموز:
+      <select id="topCount"><option value="20">20</option><option value="50">50</option><option value="100" selected>100</option></select>
+    </label>
+    <label>الفريم:
+      <select id="scanInterval">
+        <option value="1m">1m</option>
+        <option value="5m">5m</option>
+        <option value="15m">15m</option>
+        <option value="1h" selected>1h</option>
+        <option value="4h">4h</option>
+        <option value="1d">1d</option>
+      </select>
+    </label>
+    <button id="scanBtn">فحص</button>
+    <div class="progress-bar-container"><div class="progress-bar" id="scanProgress"></div></div>
+  </div>
+  <div id="scanner">⏳ لم يبدأ الفحص</div>
+ </div>
+</div>
+
+<audio id="alertSound">
+<source src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg">
+</audio>
+
+<script>
+// ====================== VARIABLES ======================
+const symbolSelect = document.getElementById('symbol');
+const intervalSelect = document.getElementById('interval');
+const infoBox = document.getElementById('info');
+const topCountSelect = document.getElementById('topCount');
+const scanIntervalSelect = document.getElementById('scanInterval');
+const scannerBox = document.getElementById('scanner');
+const sendToScannerBtn = document.getElementById('sendToScannerBtn');
+const scanProgress = document.getElementById('scanProgress');
+
+// ====================== TABS ======================
+const tabs=document.querySelectorAll('.tab');
+tabs.forEach(tab=>{
+ tab.onclick=()=>{
+  tabs.forEach(t=>t.classList.remove('active'));
+  tab.classList.add('active');
+  document.querySelectorAll('#content>div').forEach(p=>p.classList.remove('active'));
+  document.getElementById(tab.dataset.target).classList.add('active');
+ };
+});
+
+// ====================== GLOBAL ======================
+let rankedSymbols=[];
+
+// ====================== FETCH TOP SYMBOLS ======================
+async function loadTopByVolume(){
+ infoBox.innerHTML="⏳ جلب أعلى الرموز حسب حجم التداول...";
+ try{
+  const res=await fetch('https://api.binance.com/api/v3/ticker/24hr');
+  if(!res.ok) throw new Error("خطأ في الشبكة");
+  const all=await res.json(); 
+  all.sort((a,b)=>parseFloat(b.quoteVolume)-parseFloat(a.quoteVolume));
+  rankedSymbols = all.map(x=>x.symbol).filter(sym=>sym.endsWith('USDT'));
+  rankedSymbols.forEach(sym=>{
+    const opt=document.createElement('option');
+    opt.value=sym; opt.textContent=sym;
+    symbolSelect.appendChild(opt);
+  });
+  infoBox.innerHTML="✔ تم تحميل أعلى الرموز";
+ }catch(e){
+  console.error(e);
+  infoBox.innerHTML="❌ فشل جلب الرموز";
+ }
+}
+loadTopByVolume();
+
+// ====================== CHART SETUP ======================
+const chart=LightweightCharts.createChart(document.getElementById('chart'),{
+ layout:{background:{color:'#020617'},textColor:'#e5e7eb'},
+ grid:{vertLines:{color:'#020617'},horzLines:{color:'#020617'}},
+ rightPriceScale:{visible:true},
+ timeScale:{timeVisible:true, secondsVisible:false}
+});
+const candle=chart.addCandlestickSeries();
+const resLine=chart.addLineSeries({lineWidth:2});
+const supLine=chart.addLineSeries({lineWidth:2});
+const stopLine=chart.addLineSeries({color:'#f97316',lineWidth:1,lineStyle:2});
+const t1=chart.addLineSeries({color:'#38bdf8',lineWidth:1});
+const t2=chart.addLineSeries({color:'#0ea5e9',lineWidth:1});
+const t3=chart.addLineSeries({color:'#0284c7',lineWidth:1});
+
+// ====================== HELPERS ======================
+async function fetchKlines(symbol,interval,limit=300){
+ try {
+     const r=await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`);
+     if(!r.ok) throw new Error("خطأ في جلب بيانات الشموع");
+     const raw=await r.json();
+     return raw.map(x=>({time:x[0]/1000,open:+x[1],high:+x[2],low:+x[3],close:+x[4],volume:+x[5]}));
+ } catch(e) {
+     console.error(e);
+     return [];
+ }
+}
+
+function pivots(d,window=2){
+ let h=[],l=[];
+ for(let i=window;i<d.length-window;i++){
+  let highOk = true, lowOk = true;
+  for(let j=-window;j<=window;j++){
+   if(j===0) continue;
+   if(d[i].high<=d[i+j].high) highOk=false;
+   if(d[i].low>=d[i+j].low) lowOk=false;
+  }
+  if(highOk) h.push({time:d[i].time,price:d[i].high});
+  if(lowOk) l.push({time:d[i].time,price:d[i].low});
+ }
+ return {h,l};
+}
+function avgVol(d){return d.length?d.slice(-20).reduce((a,b)=>a+b.volume,0)/20:0;}
+function RSIcalc(d,p=14){if(d.length<=p) return 50; let g=0,ls=0;for(let i=d.length-p;i<d.length;i++){let diff=d[i].close-d[i-1].close;diff>=0?g+=diff:ls-=diff;}let rs=g/(ls||1);return 100-(100/(1+rs));}
+function clearLines(){[resLine,supLine,stopLine,t1,t2,t3].forEach(x=>x.setData([]));}
+function calcScore(d,breakout){if(!d.length) return 0; let s=0; s+=30; s+=20; if(breakout)s+=25; let r=RSIcalc(d); if(r>40&&r<70)s+=15; s+=10; return s;}
+
+// ====================== DETECTOR ======================
+function detectPatternUnified(d){
+ if(!d.length) return null;
+ const p=pivots(d,2); if(p.h.length<3||p.l.length<3) return null;
+ const H=p.h.slice(-3),L=p.l.slice(-3);
+ const tol=H[0].price*0.002;
+ const isAsc=Math.abs(H[0].price-H[1].price)<tol&&Math.abs(H[1].price-H[2].price)<tol&&L[0].price<L[1].price&&L[1].price<L[2].price;
+ if(!isAsc) return null;
+ const last=d[d.length-1]; const height=Math.abs(H[2].price-L[0].price);
+ const breakout= last.close>H[2].price && last.volume>avgVol(d);
+ const score=calcScore(d,breakout);
+ return {symbol:d.symbol,pattern:"مثلث صاعد",score,breakout,lastClose:last.close,height,H,L};
+}
+
+// ====================== DRAW PATTERN ======================
+function drawPattern(p){
+ clearLines();
+ resLine.setData(p.H.map(x=>({time:x.time,value:x.price})));
+ supLine.setData(p.L.map(x=>({time:x.time,value:x.price})));
+ t1.setData([{time:p.H[p.H.length-1].time,value:p.lastClose+p.height*0.5}]);
+ t2.setData([{time:p.H[p.H.length-1].time,value:p.lastClose+p.height}]);
+ t3.setData([{time:p.H[p.H.length-1].time,value:p.lastClose+p.height*1.5}]);
+ stopLine.setData([{time:p.L[p.L.length-1].time,value:p.L[p.L.length-1].price}]);
+ const c=p.score>=70?'good':p.score>=50?'mid':'bad';
+ infoBox.innerHTML=`
+   <b class="${c}">📐 ${p.pattern}</b>
+   <br>🎯 التقييم: ${p.score}% 
+   <br>📈 RSI: ${RSIcalc(p.H.concat(p.L)).toFixed(1)}
+ `;
+ if(p.breakout) document.getElementById('alertSound').play();
+}
+
+// ====================== ANALYSIS (RESET & LOAD, KEEP ZOOM) ======================
+async function analyze(){
+    const sym = symbolSelect.value;
+    const intv = intervalSelect.value;
+    infoBox.innerHTML = "⏳ تحليل...";
+    try{
+        const d = await fetchKlines(sym,intv);
+        if(!d.length) throw new Error("لا توجد بيانات");
+
+        clearLines();      // مسح الخطوط القديمة
+        candle.setData(d); // عرض الشموع الجديدة
+        const p = detectPatternUnified(d);
+        if(p) drawPattern(p); 
+        else infoBox.innerHTML = "❌ لا يوجد نموذج هندسي";
+
+        // لا نغير مقياس الزمن → يحافظ المستخدم على التكبير/التصغير والتحريك
+
+    }catch(e){
+        infoBox.innerHTML="❌ خطأ في جلب البيانات"; 
+        console.error(e);
+    }
+}
+
+// ====================== BUTTONS ======================
+document.getElementById('analyzeBtn').onclick=analyze;
+symbolSelect.onchange = analyze;
+intervalSelect.onchange = analyze;
+
+sendToScannerBtn.onclick=()=>{ 
+    tabs[1].click(); 
+    scanIntervalSelect.value=intervalSelect.value; 
+    document.getElementById('scanBtn').click(); 
+};
+
+// ====================== AUTO UPDATE 2 SEC ======================
+setInterval(analyze,2000);
+
+// ====================== SCANNER ======================
+document.getElementById('scanBtn').onclick=async()=>{
+ const count=parseInt(topCountSelect.value);
+ const intv=scanIntervalSelect.value;
+ scannerBox.innerHTML=`⏳ فحص أعلى ${count} رمز بالـ ${intv}`;
+ scanProgress.style.width='0%';
+ const results=[];
+ for(let i=0;i<count && i<rankedSymbols.length;i++){
+   try{
+     const d=await fetchKlines(rankedSymbols[i],intv);
+     const p=detectPatternUnified(d);
+     if(p){p.symbol=rankedSymbols[i]; results.push(p);}
+   }catch(e){console.error(e);}
+   scanProgress.style.width=`${Math.round(((i+1)/count)*100)}%`;
+ }
+ scannerBox.innerHTML="";
+ if(results.length === 0){
+     scannerBox.innerHTML = "❌ لا يوجد أي نموذج مكتشف خلال الفحص";
+ } else {
+     results.sort((a,b)=>b.score-a.score);
+     results.slice(0,5).forEach(r=>{
+        const cc=r.score>=70?'good':r.score>=50?'mid':'bad';
+        const div=document.createElement('div'); div.className="card";
+        div.innerHTML=`
+          <b>${r.symbol}</b> — <span class="${cc}">${r.pattern} (${r.score}%)</span><br>
+          الحالة: ${r.breakout?"✅ كسر":"⏳ تشكّل"}<br>
+          السعر: ${r.lastClose}<br>
+          هدف: ${(r.lastClose+r.height).toFixed(2)}
+        `;
+        scannerBox.appendChild(div);
+     });
+ }
+ scanProgress.style.width='100%';
+};
+</script>
+
+</body>
+</html>
